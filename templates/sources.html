@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+
+{% block title %}Manage Sources - Grant Scraper{% endblock %}
+
+{% block content %}
+<div class="sources-page">
+    <h2>Grant Sources</h2>
+    
+    <div class="add-source-form">
+        <h3>Add New Source</h3>
+        <form id="addSourceForm" class="form-inline">
+            <input type="text" id="sourceName" placeholder="Source Name" required class="form-input">
+            <input type="url" id="sourceUrl" placeholder="https://example.com/grants" required class="form-input">
+            <button type="submit" class="btn btn-primary">Add Source</button>
+        </form>
+        <div id="addSourceMessage" class="message"></div>
+    </div>
+
+    <div class="sources-table">
+        <h3>Existing Sources</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>URL</th>
+                    <th>Status</th>
+                    <th>Last Scraped</th>
+                    <th>Grants Found</th>
+                    <th>Last Result</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for source in sources %}
+                <tr data-source-id="{{ source.id }}">
+                    <td>{{ source.name }}</td>
+                    <td class="url-cell">
+                        <a href="{{ source.url }}" target="_blank">{{ source.url[:50] }}{% if source.url|length > 50 %}...{% endif %}</a>
+                    </td>
+                    <td>
+                        <span class="status-badge status-{{ source.status or 'pending' }}">
+                            {{ source.status or 'pending' }}
+                        </span>
+                        {% if source.status == 'robots_blocked' %}
+                            <span class="warning-icon" title="Blocked by robots.txt">⚠️</span>
+                        {% elif source.status == 'error' %}
+                            <span class="error-icon" title="{{ source.error_message }}">❌</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if source.last_scraped %}
+                            {{ source.last_scraped.strftime('%Y-%m-%d %H:%M') }}
+                        {% else %}
+                            Never
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if source.grants_count > 0 %}
+                            <a href="{{ url_for('dashboard', source_id=source.id) }}">{{ source.grants_count }} grants</a>
+                        {% else %}
+                            0
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if source.recent_history %}
+                            <span class="small-text">
+                                {{ source.recent_history.grants_new }} new, 
+                                {{ source.recent_history.grants_updated }} updated
+                                ({{ source.recent_history.pages_scraped }} pages)
+                            </span>
+                        {% else %}
+                            -
+                        {% endif %}
+                    </td>
+                    <td>
+                        <button onclick="scrapeSource({{ source.id }})" class="btn btn-small btn-primary scrape-btn">
+                            Scrape
+                        </button>
+                        <button onclick="testSource({{ source.id }})" class="btn btn-small btn-secondary test-btn">
+                            Test
+                        </button>
+                        {% if source.error_message %}
+                            <button onclick="showError(this)" data-error="{{ source.error_message|e }}" class="btn btn-small btn-warning">
+                                View Error
+                            </button>
+                        {% endif %}
+                        <button onclick="deleteSource({{ source.id }}, '{{ source.name|e }}')" class="btn btn-small" style="background-color: var(--danger-color); color: white;">
+                            Delete
+                        </button>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="7" class="no-data">No sources added yet. Add your first source above.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="source-tips">
+        <h3>Tips for Adding Sources</h3>
+        <ul>
+            <li>Make sure the URL points to a page that lists grants, not a specific grant</li>
+            <li>The scraper will respect robots.txt files</li>
+            <li>Pages that require JavaScript may not work initially (marked in status)</li>
+            <li>Use the "Test" button to quickly check if a source can be scraped</li>
+            <li>The scraper will automatically follow "next page" links and grant detail pages</li>
+        </ul>
+    </div>
+</div>
+
+<div id="errorModal" class="modal">
+    <div class="modal-content">
+        <h3>Error Details</h3>
+        <pre id="errorDetails"></pre>
+        <button onclick="closeErrorModal()" class="btn btn-secondary">Close</button>
+    </div>
+</div>
+
+<script>
+async function scrapeSource(sourceId) {
+    const btn = document.querySelector(`tr[data-source-id="${sourceId}"] .scrape-btn`);
+    btn.disabled = true;
+    btn.textContent = 'Scraping...';
+    
+    try {
+        const response = await fetch(`/sources/${sourceId}/scrape`, {
+            method: 'POST'
+        });
+        const data = await response.json();
+        
+        if (data.success) {
+            alert('Scraping started! This may take a few minutes. Refresh the page to see results.');
+        } else {
+            alert('Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        alert('Error starting scrape: ' + error.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Scrape';
+    }
+}
+
+async function testSource(sourceId) {
+    const btn = document.querySelector(`tr[data-source-id="${sourceId}"] .test-btn`);
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+
+    // Disable auto-refresh during test
+    if (window.autoRefreshInterval) {
+        clearInterval(window.autoRefreshInterval);
+        window.autoRefreshInterval = null;
+    }
+
+    try {
+        // Start the test
+        const response = await fetch(`/sources/${sourceId}/test`, {
+            method: 'POST'
+        });
+        const data = await response.json();
+
+        if (!data.success) {
+            alert('Error starting test: ' + (data.error || 'Unknown error'));
+            btn.disabled = false;
+            btn.textContent = 'Test';
+            // Re-enable auto-refresh
+            if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+                window.grantScraper.startAutoRefresh(30);
+            }
+            return;
+        }
+
+        // Poll for results
+        let pollCount = 0;
+        const maxPolls = 60; // 60 polls * 2 seconds = 2 minutes max
+
+        const pollInterval = setInterval(async () => {
+            pollCount++;
+
+            if (pollCount > maxPolls) {
+                clearInterval(pollInterval);
+                alert('Test timed out after 2 minutes');
+                btn.disabled = false;
+                btn.textContent = 'Test';
+                // Re-enable auto-refresh
+                if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+                    window.grantScraper.startAutoRefresh(30);
+                }
+                return;
+            }
+
+            try {
+                const statusResponse = await fetch(`/sources/${sourceId}/test/status`);
+                const statusData = await statusResponse.json();
+
+                if (statusData.status === 'completed') {
+                    clearInterval(pollInterval);
+                    const result = statusData.result;
+
+                    if (result.success) {
+                        alert(`Test successful! Found ${result.grants_found} grants.\n\nSample:\n${JSON.stringify(result.sample, null, 2)}`);
+                    } else {
+                        alert('Test failed: ' + (result.error || 'Unknown error'));
+                    }
+
+                    btn.disabled = false;
+                    btn.textContent = 'Test';
+                    // Re-enable auto-refresh
+                    if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+                        window.grantScraper.startAutoRefresh(30);
+                    }
+                } else if (statusData.status === 'error') {
+                    clearInterval(pollInterval);
+                    const result = statusData.result;
+                    alert('Test error: ' + (result.error || 'Unknown error'));
+                    btn.disabled = false;
+                    btn.textContent = 'Test';
+                    // Re-enable auto-refresh
+                    if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+                        window.grantScraper.startAutoRefresh(30);
+                    }
+                }
+                // Otherwise keep polling (status is still 'running')
+            } catch (error) {
+                clearInterval(pollInterval);
+                alert('Error checking test status: ' + error.message);
+                btn.disabled = false;
+                btn.textContent = 'Test';
+                // Re-enable auto-refresh
+                if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+                    window.grantScraper.startAutoRefresh(30);
+                }
+            }
+        }, 2000); // Poll every 2 seconds
+
+    } catch (error) {
+        alert('Error testing source: ' + error.message);
+        btn.disabled = false;
+        btn.textContent = 'Test';
+        // Re-enable auto-refresh
+        if (window.grantScraper && window.grantScraper.startAutoRefresh) {
+            window.grantScraper.startAutoRefresh(30);
+        }
+    }
+}
+
+function showError(button) {
+    const errorMessage = button.dataset.error;
+    document.getElementById('errorDetails').textContent = errorMessage;
+    document.getElementById('errorModal').style.display = 'block';
+}
+
+function closeErrorModal() {
+    document.getElementById('errorModal').style.display = 'none';
+}
+
+async function deleteSource(sourceId, sourceName) {
+    if (!confirm(`Are you sure you want to delete "${sourceName}"?\n\nThis will also delete all ${sourceName} grants and scrape history. This action cannot be undone.`)) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`/sources/${sourceId}/delete`, {
+            method: 'POST'
+        });
+        const data = await response.json();
+
+        if (data.success) {
+            alert('Source deleted successfully!');
+            location.reload();
+        } else {
+            alert('Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        alert('Error deleting source: ' + error.message);
+    }
+}
+
+document.getElementById('addSourceForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const name = document.getElementById('sourceName').value;
+    const url = document.getElementById('sourceUrl').value;
+    const messageDiv = document.getElementById('addSourceMessage');
+    
+    try {
+        const response = await fetch('/sources/add', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: `name=${encodeURIComponent(name)}&url=${encodeURIComponent(url)}`
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            messageDiv.innerHTML = '<span class="success">Source added successfully!</span>';
+            setTimeout(() => location.reload(), 1500);
+        } else {
+            messageDiv.innerHTML = `<span class="error">Error: ${data.error}</span>`;
+        }
+    } catch (error) {
+        messageDiv.innerHTML = `<span class="error">Error: ${error.message}</span>`;
+    }
+});
+</script>
+{% endblock %}

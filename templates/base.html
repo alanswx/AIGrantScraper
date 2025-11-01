@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Grant Scraper{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <h1 class="logo">Grant Scraper</h1>
+            <ul class="nav-menu">
+                <li><a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}class="active"{% endif %}>Dashboard</a></li>
+                <li><a href="{{ url_for('sources') }}" {% if request.endpoint == 'sources' %}class="active"{% endif %}>Sources</a></li>
+                <li><a href="{{ url_for('debug_prompt') }}" {% if request.endpoint == 'debug_prompt' %}class="active"{% endif %}>Debug Prompts</a></li>
+                <li><a href="{{ url_for('export_csv') }}{% if request.args %}?{% for key, value in request.args.items() %}{{ key }}={{ value }}{% if not loop.last %}&{% endif %}{% endfor %}{% endif %}" class="btn-export">Export CSV</a></li>
+            </ul>
+        </div>
+    </nav>
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ category }}">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        <div class="container">
+            <p>&copy; 2024 Grant Scraper. Cache expires after {{ config.CACHE_TIMEOUT_DAYS }} days.</p>
+        </div>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block title %}{{ grant.title }} - Grant Scraper{% endblock %}
+
+{% block content %}
+<div class="grant-detail">
+    <div class="breadcrumb">
+        <a href="{{ url_for('dashboard') }}">← Back to Dashboard</a>
+    </div>
+    
+    <h2>{{ grant.title }}</h2>
+    
+    <div class="grant-info">
+        <div class="info-grid">
+            <div class="info-item">
+                <label>Organization:</label>
+                <span>{{ grant.organization or 'Not specified' }}</span>
+            </div>
+            
+            <div class="info-item">
+                <label>Source:</label>
+                <span>{{ grant.source.name }}</span>
+            </div>
+            
+            <div class="info-item">
+                <label>Deadline:</label>
+                <span>
+                    {% if grant.deadline %}
+                        {{ grant.deadline.strftime('%B %d, %Y') }}
+                        {% set days_until = (grant.deadline - now).days %}
+                        {% if days_until >= 0 %}
+                            <span class="badge badge-info">({{ days_until }} days remaining)</span>
+                        {% else %}
+                            <span class="badge badge-danger">Expired</span>
+                        {% endif %}
+                    {% else %}
+                        Rolling deadline
+                    {% endif %}
+                </span>
+            </div>
+            
+            <div class="info-item">
+                <label>Application Opens:</label>
+                <span>
+                    {% if grant.open_date %}
+                        {{ grant.open_date.strftime('%B %d, %Y') }}
+                    {% else %}
+                        Not specified
+                    {% endif %}
+                </span>
+            </div>
+            
+            <div class="info-item">
+                <label>Grant Amount:</label>
+                <span>
+                    {% if grant.amount_min or grant.amount_max %}
+                        {% if grant.amount_min and grant.amount_max %}
+                            ${{ "{:,.0f}".format(grant.amount_min) }} - ${{ "{:,.0f}".format(grant.amount_max) }}
+                        {% elif grant.amount_max %}
+                            Up to ${{ "{:,.0f}".format(grant.amount_max) }}
+                        {% else %}
+                            ${{ "{:,.0f}".format(grant.amount_min) }} minimum
+                        {% endif %}
+                    {% elif grant.amount_text %}
+                        {{ grant.amount_text }}
+                    {% else %}
+                        Not specified
+                    {% endif %}
+                </span>
+            </div>
+            
+            <div class="info-item">
+                <label>Application URL:</label>
+                <span>
+                    {% if grant.url %}
+                        <a href="{{ grant.url }}" target="_blank" class="btn btn-primary">Apply Now →</a>
+                    {% else %}
+                        Not available
+                    {% endif %}
+                </span>
+            </div>
+        </div>
+        
+        {% if grant.description %}
+        <div class="info-section">
+            <h3>Description</h3>
+            <p>{{ grant.description }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.eligibility %}
+        <div class="info-section">
+            <h3>Eligibility</h3>
+            <p>{{ grant.eligibility }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.requirements %}
+        <div class="info-section">
+            <h3>Requirements</h3>
+            <p>{{ grant.requirements }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.application_process %}
+        <div class="info-section">
+            <h3>Application Process</h3>
+            <p>{{ grant.application_process }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.geographic_restrictions %}
+        <div class="info-section">
+            <h3>Geographic Restrictions</h3>
+            <p>{{ grant.geographic_restrictions }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.focus_areas %}
+        <div class="info-section">
+            <h3>Focus Areas</h3>
+            <p>{{ grant.focus_areas }}</p>
+        </div>
+        {% endif %}
+        
+        {% if grant.contact_info %}
+        <div class="info-section">
+            <h3>Contact Information</h3>
+            <p>{{ grant.contact_info }}</p>
+        </div>
+        {% endif %}
+        
+        <div class="meta-info">
+            <p><small>Added: {{ grant.created_at.strftime('%Y-%m-%d %H:%M') }}</small></p>
+            <p><small>Last Updated: {{ grant.updated_at.strftime('%Y-%m-%d %H:%M') }}</small></p>
+            <p><small>Grant ID: {{ grant.grant_key[:8] }}...</small></p>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+
+{% block title %}Debug Prompts - Grant Scraper{% endblock %}
+
+{% block content %}
+<div class="debug-prompt-page">
+    <h2>Prompt Debugging Interface</h2>
+    
+    <div class="debug-container">
+        <div class="left-panel">
+            <h3>Select Cached Page</h3>
+            <select id="cacheSelect" class="form-select" size="10">
+                <option value="">-- Select a cached page --</option>
+                {% for page in cached_pages %}
+                <option value="{{ page.id }}">
+                    {{ page.url[:50] }}... ({{ page.cached_at.strftime('%Y-%m-%d %H:%M') }})
+                    {% if page.javascript_required %}[JS]{% endif %}
+                </option>
+                {% endfor %}
+            </select>
+            
+            <div class="cached-html-preview">
+                <h4>HTML Preview</h4>
+                <pre id="htmlPreview">Select a cached page to view HTML</pre>
+            </div>
+        </div>
+        
+        <div class="middle-panel">
+            <h3>Prompt Template</h3>
+            
+            <div class="prompt-selector">
+                <select id="promptSelect" class="form-select">
+                    <option value="">-- Custom Prompt --</option>
+                    {% for prompt in prompts %}
+                    <option value="{{ prompt.id }}" data-template="{{ prompt.prompt_template }}">
+                        {{ prompt.name }} {% if prompt.is_default %}(Default){% endif %}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            
+            <textarea id="promptText" class="prompt-editor" placeholder="Enter your prompt here...">You are a grant information parser. Extract grant information from the following HTML content.
+
+Return a JSON object with these fields:
+- title: The grant title
+- organization: The organization offering the grant
+- deadline: The application deadline (format: YYYY-MM-DD or null)
+- open_date: When applications open (format: YYYY-MM-DD or null)
+- amount_min: Minimum grant amount as a number (or null)
+- amount_max: Maximum grant amount as a number (or null)
+- amount_text: The original grant amount text
+- url: The grant application or detail URL
+- eligibility: Who can apply (as text)
+- requirements: What's required to apply
+- application_process: How to apply
+- contact_info: Contact information
+- geographic_restrictions: Geographic eligibility
+- focus_areas: Grant focus areas or categories
+- description: Brief description of the grant
+
+For lists of grants, return an array of objects. If information is not available, use null.
+
+HTML Content:
+{html_content}
+
+Return only valid JSON, no other text.</textarea>
+            
+            <div class="prompt-actions">
+                <button onclick="testPrompt()" class="btn btn-primary">Test Prompt</button>
+                <button onclick="savePrompt()" class="btn btn-secondary">Save as New Prompt</button>
+                <button onclick="clearPrompt()" class="btn btn-secondary">Clear</button>
+            </div>
+        </div>
+        
+        <div class="right-panel">
+            <h3>Parsing Results</h3>
+            
+            <div class="results-status">
+                <span id="resultsStatus">No results yet</span>
+            </div>
+            
+            <div class="results-tabs">
+                <button class="tab-button active" onclick="showTab('parsed')">Parsed Data</button>
+                <button class="tab-button" onclick="showTab('raw')">Raw Output</button>
+            </div>
+            
+            <div id="parsedTab" class="tab-content active">
+                <pre id="parsedResults">Run a test to see parsed results</pre>
+            </div>
+            
+            <div id="rawTab" class="tab-content">
+                <pre id="rawOutput">Run a test to see raw LLM output</pre>
+            </div>
+        </div>
+    </div>
+    
+    <div class="regression-tests">
+        <h3>Saved Test Cases</h3>
+        <p class="info-text">
+            Save successful parsing results as test cases to ensure your prompt changes don't break existing functionality.
+        </p>
+        <div id="testCases">
+            <!-- Test cases would be loaded here -->
+            <p>No test cases saved yet.</p>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentCacheId = null;
+let lastRawOutput = '';
+let lastParsedData = null;
+
+document.getElementById('cacheSelect').addEventListener('change', async (e) => {
+    currentCacheId = e.target.value;
+    if (!currentCacheId) {
+        document.getElementById('htmlPreview').textContent = 'Select a cached page to view HTML';
+        return;
+    }
+
+    document.getElementById('htmlPreview').textContent = 'Loading HTML preview...';
+
+    try {
+        const response = await fetch(`/debug-prompt/html/${currentCacheId}`);
+        const data = await response.json();
+
+        if (data.success) {
+            // Truncate if too long
+            const html = data.html;
+            const maxLength = 5000;
+            const preview = html.length > maxLength
+                ? html.substring(0, maxLength) + `\n\n... (${html.length} total characters, showing first ${maxLength})`
+                : html;
+            document.getElementById('htmlPreview').textContent = preview;
+        } else {
+            document.getElementById('htmlPreview').textContent = 'Error loading HTML: ' + data.error;
+        }
+    } catch (error) {
+        document.getElementById('htmlPreview').textContent = 'Error loading HTML: ' + error.message;
+    }
+});
+
+document.getElementById('promptSelect').addEventListener('change', (e) => {
+    const option = e.target.options[e.target.selectedIndex];
+    const template = option.dataset.template;
+    if (template) {
+        document.getElementById('promptText').value = template;
+    }
+});
+
+async function testPrompt() {
+    if (!currentCacheId) {
+        alert('Please select a cached page first');
+        return;
+    }
+    
+    const promptText = document.getElementById('promptText').value;
+    if (!promptText) {
+        alert('Please enter a prompt');
+        return;
+    }
+    
+    document.getElementById('resultsStatus').textContent = 'Testing prompt...';
+    document.getElementById('resultsStatus').className = 'loading';
+    
+    try {
+        const response = await fetch('/debug-prompt/test', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                cache_id: currentCacheId,
+                prompt: promptText
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            lastParsedData = data.results;
+            document.getElementById('parsedResults').textContent = JSON.stringify(data.results, null, 2);
+            document.getElementById('rawOutput').textContent = JSON.stringify(data.results, null, 2);
+            document.getElementById('resultsStatus').textContent = `Success! Found ${data.count} grants`;
+            document.getElementById('resultsStatus').className = 'success';
+        } else {
+            document.getElementById('parsedResults').textContent = 'Error: ' + data.error;
+            document.getElementById('rawOutput').textContent = 'Error: ' + data.error;
+            document.getElementById('resultsStatus').textContent = 'Error parsing';
+            document.getElementById('resultsStatus').className = 'error';
+        }
+    } catch (error) {
+        document.getElementById('resultsStatus').textContent = 'Error: ' + error.message;
+        document.getElementById('resultsStatus').className = 'error';
+    }
+}
+
+async function savePrompt() {
+    const name = prompt('Enter a name for this prompt:');
+    if (!name) return;
+    
+    const promptText = document.getElementById('promptText').value;
+    const isDefault = confirm('Set as default prompt?');
+    
+    try {
+        const response = await fetch('/prompts/save', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                name: name,
+                prompt: promptText,
+                is_default: isDefault
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            alert('Prompt saved successfully!');
+            location.reload();
+        } else {
+            alert('Error saving prompt: ' + data.error);
+        }
+    } catch (error) {
+        alert('Error: ' + error.message);
+    }
+}
+
+function clearPrompt() {
+    document.getElementById('promptText').value = '';
+    document.getElementById('promptSelect').value = '';
+}
+
+function showTab(tabName) {
+    // Hide all tabs
+    document.querySelectorAll('.tab-content').forEach(tab => {
+        tab.classList.remove('active');
+    });
+    document.querySelectorAll('.tab-button').forEach(btn => {
+        btn.classList.remove('active');
+    });
+    
+    // Show selected tab
+    if (tabName === 'parsed') {
+        document.getElementById('parsedTab').classList.add('active');
+        document.querySelector('.tab-button:nth-child(1)').classList.add('active');
+    } else {
+        document.getElementById('rawTab').classList.add('active');
+        document.querySelector('.tab-button:nth-child(2)').classList.add('active');
+    }
+}
+</script>
+{% endblock %}

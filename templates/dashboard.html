@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block title %}Grants Dashboard - Grant Scraper{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <h2>Grants Dashboard</h2>
+    
+    <div class="filters">
+        <form method="get" action="{{ url_for('dashboard') }}" class="filter-form">
+            <div class="form-group">
+                <input type="text" name="q" placeholder="Search grants..." value="{{ search_query }}" class="search-input">
+            </div>
+            <div class="form-group">
+                <select name="source_id" class="filter-select">
+                    <option value="">All Sources</option>
+                    {% for source in sources %}
+                        <option value="{{ source.id }}" {% if source_id == source.id %}selected{% endif %}>
+                            {{ source.name }} ({{ source.grants_count }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="btn btn-primary">Filter</button>
+            <a href="{{ url_for('dashboard') }}" class="btn btn-secondary">Clear</a>
+        </form>
+    </div>
+
+    <div class="grants-table">
+        <table>
+            <thead>
+                <tr>
+                    <th>Title</th>
+                    <th>Organization</th>
+                    <th>Deadline</th>
+                    <th>Amount</th>
+                    <th>Source</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for grant in grants %}
+                <tr class="{% if grant.deadline and grant.deadline < now %}expired{% endif %}">
+                    <td>
+                        <a href="{{ url_for('grant_detail', grant_id=grant.id) }}" class="grant-title">
+                            {{ grant.title[:100] }}{% if grant.title|length > 100 %}...{% endif %}
+                        </a>
+                    </td>
+                    <td>{{ grant.organization or 'N/A' }}</td>
+                    <td class="deadline">
+                        {% if grant.deadline %}
+                            {{ grant.deadline.strftime('%Y-%m-%d') }}
+                            {% set days_until = (grant.deadline - now).days %}
+                            {% if days_until >= 0 %}
+                                <span class="days-remaining">({{ days_until }} days)</span>
+                            {% else %}
+                                <span class="expired-label">Expired</span>
+                            {% endif %}
+                        {% else %}
+                            Rolling
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if grant.amount_min or grant.amount_max %}
+                            {% if grant.amount_min and grant.amount_max %}
+                                ${{ "{:,.0f}".format(grant.amount_min) }} - ${{ "{:,.0f}".format(grant.amount_max) }}
+                            {% elif grant.amount_max %}
+                                Up to ${{ "{:,.0f}".format(grant.amount_max) }}
+                            {% else %}
+                                ${{ "{:,.0f}".format(grant.amount_min) }}+
+                            {% endif %}
+                        {% elif grant.amount_text %}
+                            {{ grant.amount_text }}
+                        {% else %}
+                            N/A
+                        {% endif %}
+                    </td>
+                    <td>{{ grant.source.name }}</td>
+                    <td>
+                        {% if grant.url %}
+                            <a href="{{ grant.url }}" target="_blank" class="btn btn-small">Apply</a>
+                        {% endif %}
+                        <a href="{{ url_for('grant_detail', grant_id=grant.id) }}" class="btn btn-small btn-secondary">Details</a>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" class="no-data">No grants found. Try adjusting your filters or <a href="{{ url_for('sources') }}">add some sources</a>.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if total > per_page %}
+    <div class="pagination">
+        {% set total_pages = (total / per_page)|round(0, 'ceil')|int %}
+        
+        {% if page > 1 %}
+            <a href="?page={{ page - 1 }}{% if source_id %}&source_id={{ source_id }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}" class="btn btn-small">Previous</a>
+        {% endif %}
+        
+        <span class="page-info">Page {{ page }} of {{ total_pages }} ({{ total }} grants)</span>
+        
+        {% if page < total_pages %}
+            <a href="?page={{ page + 1 }}{% if source_id %}&source_id={{ source_id }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}" class="btn btn-small">Next</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+
+<script>
+// Add current date for comparison
+const now = new Date('{{ now.isoformat() }}');
+
+// Auto-submit form when source dropdown changes
+document.addEventListener('DOMContentLoaded', () => {
+    const sourceSelect = document.querySelector('select[name="source_id"]');
+    if (sourceSelect) {
+        sourceSelect.addEventListener('change', function() {
+            this.form.submit();
+        });
+    }
+});
+</script>
+{% endblock %}
